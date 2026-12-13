@@ -1,17 +1,43 @@
-# office_task_tracker
+# Смена
 
-A new Flutter project.
+Приложение для рабочих групп, проектов и задач. Flutter-клиент работает на iOS и Web; FastAPI API хранит общие данные в SQLite и проверяет права доступа.
 
-## Getting Started
+## Запуск backend
 
-This project is a starting point for a Flutter application.
+```sh
+cd backend
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+SECRET_KEY="replace-with-a-random-secret-at-least-32-characters" uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+```
 
-A few resources to get you started if this is your first Flutter project:
+Swagger UI доступен по адресу `http://localhost:8000/docs`. Локальная база создаётся в `backend/office_task_tracker.db`.
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+## Запуск Flutter
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+В отдельном терминале из `mobile/`:
+
+```sh
+flutter pub get
+flutter run -d web-server --web-port 8081 --dart-define=API_BASE_URL=http://localhost:8000
+```
+
+Для iPhone Simulator используй тот же API-адрес:
+
+```sh
+flutter run -d "iPhone 18 Pro" --dart-define=API_BASE_URL=http://localhost:8000
+```
+
+Backend должен быть запущен до входа или регистрации. Для браузера FastAPI разрешает локальные origins на портах 8080 и 8081. Перед публикацией задай собственный `SECRET_KEY`, HTTPS и production CORS origins.
+
+## Проверки
+
+```sh
+(cd backend && .venv/bin/python -m unittest discover -s tests -v)
+(cd mobile && flutter test)
+```
+
+## Архитектура
+
+Подробная схема файлов, потоков запросов и прав находится в [docs/architecture.md](docs/architecture.md).
