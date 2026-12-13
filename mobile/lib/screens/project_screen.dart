@@ -169,35 +169,39 @@ class _ProjectScreenState extends State<ProjectScreen> {
         ]),
       );
 
-  Widget _taskList(List<WorkTask> tasks, {required bool issuedByMe}) => tasks.isEmpty
-      ? _ProjectEmptyState(
-          icon: issuedByMe ? Icons.call_made : Icons.call_received,
-          title: issuedByMe ? 'Вы ещё не выдавали задачи' : 'Вам пока не выдали задач',
-          message: issuedByMe
-              ? 'Создайте задачу и назначьте её участнику проекта.'
-              : 'Назначенные вам задачи появятся здесь.',
-        )
-      : RefreshIndicator(
-          onRefresh: _load,
-          child: ListView.separated(
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
-            itemCount: tasks.length,
-            separatorBuilder: (context, index) => const SizedBox(height: 10),
-            itemBuilder: (context, index) {
-              final task = tasks[index];
-              return _TaskCard(
-                task: task,
-                canEdit: _canEdit,
-                canDelete: _canDelete,
-                onEdit: () => _editTask(task),
-                onDelete: () => _deleteTask(task),
-                onChat: () => _openChat(task),
-                onPublish: () => _publishTask(task),
-                onReview: (approve) => _reviewTask(task, approve: approve),
-              );
-            },
-          ),
-        );
+  Widget _taskList(List<WorkTask> tasks, {required bool issuedByMe}) =>
+      tasks.isEmpty
+          ? _ProjectEmptyState(
+              icon: issuedByMe ? Icons.call_made : Icons.call_received,
+              title: issuedByMe
+                  ? 'Вы ещё не выдавали задачи'
+                  : 'Вам пока не выдали задач',
+              message: issuedByMe
+                  ? 'Создайте задачу и назначьте её участнику проекта.'
+                  : 'Назначенные вам задачи появятся здесь.',
+            )
+          : RefreshIndicator(
+              onRefresh: _load,
+              child: ListView.separated(
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
+                itemCount: tasks.length,
+                separatorBuilder: (context, index) =>
+                    const SizedBox(height: 10),
+                itemBuilder: (context, index) {
+                  final task = tasks[index];
+                  return _TaskCard(
+                    task: task,
+                    canEdit: _canEdit,
+                    canDelete: _canDelete,
+                    onEdit: () => _editTask(task),
+                    onDelete: () => _deleteTask(task),
+                    onChat: () => _openChat(task),
+                    onPublish: () => _publishTask(task),
+                    onReview: (approve) => _reviewTask(task, approve: approve),
+                  );
+                },
+              ),
+            );
 
   Widget _buildMembersTab() => Column(children: [
         if (_isAdmin)
@@ -278,7 +282,6 @@ class _ProjectScreenState extends State<ProjectScreen> {
         task.id,
         title: result.title,
         description: result.description,
-        status: 'in_progress',
         deadline: result.deadline,
         assigneeId: result.assigneeId,
       );
@@ -517,8 +520,8 @@ class _TaskCard extends StatelessWidget {
             Expanded(
               child: Text(
                 task.assignedToMe
-                  ? 'Выдана: ${task.createdByName}'
-                  : 'Исполнитель: ${task.assigneeName ?? 'не назначен'}',
+                    ? 'Выдана: ${task.createdByName}'
+                    : 'Исполнитель: ${task.assigneeName ?? 'не назначен'}',
                 style: const TextStyle(color: Color(0xFF68756E), fontSize: 13),
               ),
             ),
@@ -604,6 +607,12 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
       TextEditingController(text: widget.task?.description ?? '');
   late String _assigneeId = widget.task?.assigneeId ?? '';
   DateTime? _deadline;
+
+  @override
+  void initState() {
+    super.initState();
+    _deadline = widget.task?.deadline;
+  }
 
   @override
   void dispose() {
@@ -717,7 +726,7 @@ class _TaskFormResult {
 }
 
 String _formatDate(DateTime value) =>
-  '${value.day.toString().padLeft(2, '0')}.${value.month.toString().padLeft(2, '0')}.${value.year}';
+    '${value.day.toString().padLeft(2, '0')}.${value.month.toString().padLeft(2, '0')}.${value.year}';
 
 class _SelectMemberDialog extends StatefulWidget {
   const _SelectMemberDialog({required this.members});

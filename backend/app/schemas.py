@@ -90,7 +90,6 @@ class TaskCreate(BaseModel):
 class TaskUpdate(BaseModel):
 	title: str | None = Field(default=None, min_length=2, max_length=160)
 	description: str | None = Field(default=None, max_length=2000)
-	status: TaskStatus | None = None
 	deadline: datetime | None = None
 	assignee_id: str | None = None
 

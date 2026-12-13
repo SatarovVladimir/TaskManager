@@ -271,7 +271,6 @@ class ApiService {
     int taskId, {
     required String title,
     required String description,
-    required String status,
     required DateTime? deadline,
     String? assigneeId,
   }) async =>
@@ -281,7 +280,6 @@ class ApiService {
         body: {
           'title': title,
           'description': description,
-          'status': status,
           'deadline': deadline?.toUtc().toIso8601String(),
           'assignee_id': assigneeId,
         },

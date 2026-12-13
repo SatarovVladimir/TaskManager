@@ -115,7 +115,7 @@ def update_task(
     if "assignee_id" in changes:
         task.assignee_id = _assignee(db, task.project_id, changes.pop("assignee_id"))
     for field, value in changes.items():
-        if value is not None:
+        if value is not None or field == "deadline":
             setattr(task, field, value.strip() if isinstance(value, str) else value)
     if task.assignee_id is not None and task.assignee_id != old_assignee_id and task.assignee_id != user.id:
         add_notification(

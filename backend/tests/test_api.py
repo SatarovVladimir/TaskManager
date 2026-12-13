@@ -71,6 +71,11 @@ class WorkspaceApiTests(unittest.TestCase):
             json={"role_id": role.json()["id"]},
         )
         self.assertEqual(assigned.status_code, 200, assigned.text)
+        role_feed = self.client.get("/notifications", headers=worker_headers).json()
+        self.assertIn(
+            "role_changed",
+            {item["type"] for item in role_feed["items"]},
+        )
 
         project = self.client.post(
             f"/groups/{group_id}/projects",
@@ -85,6 +90,11 @@ class WorkspaceApiTests(unittest.TestCase):
             json={"user_id": worker["user"]["public_id"]},
         )
         self.assertEqual(added.status_code, 201, added.text)
+        project_feed = self.client.get("/notifications", headers=worker_headers).json()
+        self.assertIn(
+            "project_added",
+            {item["type"] for item in project_feed["items"]},
+        )
 
         created = self.client.post(
             f"/projects/{project_id}/tasks",
@@ -151,6 +161,172 @@ class WorkspaceApiTests(unittest.TestCase):
             headers=worker_headers,
         )
         self.assertEqual(denied_remove.status_code, 403)
+
+    def test_task_visibility_chat_review_and_notifications(self):
+        admin, admin_headers = self._register("issuer@example.com", "Issuer", "Delivery")
+        assignee, assignee_headers = self._register("assignee@example.com", "Assignee")
+        observer, observer_headers = self._register("observer@example.com", "Observer")
+        group_id = self.client.get("/groups", headers=admin_headers).json()[0]["id"]
+
+        for person, headers in ((assignee, assignee_headers), (observer, observer_headers)):
+            invitation = self.client.post(
+                f"/groups/{group_id}/invitations",
+                headers=admin_headers,
+                json={"user_id": person["user"]["public_id"]},
+            ).json()
+            accepted = self.client.post(
+                f"/invitations/{invitation['id']}/accept", headers=headers
+            )
+            self.assertEqual(accepted.status_code, 200, accepted.text)
+
+        project = self.client.post(
+            f"/groups/{group_id}/projects",
+            headers=admin_headers,
+            json={"name": "Release", "description": "Delivery tasks"},
+        ).json()
+        project_id = project["id"]
+        for person in (assignee, observer):
+            added = self.client.post(
+                f"/projects/{project_id}/members",
+                headers=admin_headers,
+                json={"user_id": person["user"]["public_id"]},
+            )
+            self.assertEqual(added.status_code, 201, added.text)
+        observer_feed = self.client.get("/notifications", headers=observer_headers).json()
+        self.assertIn(
+            "project_added",
+            {item["type"] for item in observer_feed["items"]},
+        )
+
+        due_date = "2027-01-15T17:00:00+00:00"
+        own_task = self.client.post(
+            f"/projects/{project_id}/tasks",
+            headers=admin_headers,
+            json={
+                "title": "Prepare report",
+                "description": "First task",
+                "assignee_id": assignee["user"]["public_id"],
+                "deadline": due_date,
+            },
+        )
+        self.assertEqual(own_task.status_code, 201, own_task.text)
+        task_id = own_task.json()["id"]
+        assignee_feed = self.client.get("/notifications", headers=assignee_headers).json()
+        self.assertIn(
+            "task_assigned",
+            {item["type"] for item in assignee_feed["items"]},
+        )
+        other_task = self.client.post(
+            f"/projects/{project_id}/tasks",
+            headers=admin_headers,
+            json={
+                "title": "Review contract",
+                "assignee_id": observer["user"]["public_id"],
+            },
+        )
+        self.assertEqual(other_task.status_code, 201, other_task.text)
+
+        assignee_tasks = self.client.get(
+            f"/projects/{project_id}/tasks", headers=assignee_headers
+        ).json()
+        self.assertEqual([task["id"] for task in assignee_tasks], [task_id])
+        self.assertTrue(assignee_tasks[0]["assigned_to_me"])
+        self.assertEqual(assignee_tasks[0]["deadline"], due_date)
+
+        forbidden_chat = self.client.get(
+            f"/tasks/{task_id}/messages", headers=observer_headers
+        )
+        self.assertEqual(forbidden_chat.status_code, 403)
+        message = self.client.post(
+            f"/tasks/{task_id}/messages",
+            headers=assignee_headers,
+            json={"body": "Готово к проверке"},
+        )
+        self.assertEqual(message.status_code, 201, message.text)
+        self.assertEqual(message.json()["sender_id"], assignee["user"]["public_id"])
+
+        published = self.client.post(
+            f"/tasks/{task_id}/publish", headers=assignee_headers
+        )
+        self.assertEqual(published.status_code, 200, published.text)
+        self.assertEqual(published.json()["status"], "review")
+        issuer_feed = self.client.get("/notifications", headers=admin_headers).json()
+        self.assertEqual(
+            {item["type"] for item in issuer_feed["items"]},
+            {"task_review_requested", "task_message"},
+        )
+
+        returned = self.client.post(
+            f"/tasks/{task_id}/review",
+            headers=admin_headers,
+            json={"decision": "return"},
+        )
+        self.assertEqual(returned.status_code, 200, returned.text)
+        self.assertEqual(returned.json()["status"], "in_progress")
+
+        republished = self.client.post(
+            f"/tasks/{task_id}/publish", headers=assignee_headers
+        )
+        self.assertEqual(republished.status_code, 200, republished.text)
+        closed = self.client.post(
+            f"/tasks/{task_id}/review",
+            headers=admin_headers,
+            json={"decision": "approve"},
+        )
+        self.assertEqual(closed.status_code, 200, closed.text)
+        self.assertEqual(closed.json()["status"], "done")
+
+        assignee_feed = self.client.get("/notifications", headers=assignee_headers).json()
+        self.assertIn(
+            "task_review_returned",
+            {item["type"] for item in assignee_feed["items"]},
+        )
+        self.assertIn(
+            "task_review_approved",
+            {item["type"] for item in assignee_feed["items"]},
+        )
+        self.assertTrue(assignee_feed["unread_count"] >= 3)
+        unread_item = next(item for item in assignee_feed["items"] if not item["is_read"])
+        marked = self.client.post(
+            f"/notifications/{unread_item['id']}/read", headers=assignee_headers
+        )
+        self.assertEqual(marked.status_code, 204)
+        refreshed_feed = self.client.get("/notifications", headers=assignee_headers).json()
+        self.assertEqual(refreshed_feed["unread_count"], assignee_feed["unread_count"] - 1)
+
+    def test_profile_update_and_password_requires_old_password(self):
+        _, headers = self._register("profile@example.com", "Old name")
+        changed_profile = self.client.patch(
+            "/auth/me",
+            headers=headers,
+            json={"name": "New name", "email": "new-profile@example.com"},
+        )
+        self.assertEqual(changed_profile.status_code, 200, changed_profile.text)
+        self.assertEqual(changed_profile.json()["name"], "New name")
+        self.assertEqual(changed_profile.json()["email"], "new-profile@example.com")
+
+        rejected = self.client.post(
+            "/auth/me/password",
+            headers=headers,
+            json={"old_password": "wrong-password", "new_password": "new-strong-pass"},
+        )
+        self.assertEqual(rejected.status_code, 400)
+        changed = self.client.post(
+            "/auth/me/password",
+            headers=headers,
+            json={"old_password": "strong-pass-123", "new_password": "new-strong-pass"},
+        )
+        self.assertEqual(changed.status_code, 204)
+        old_login = self.client.post(
+            "/auth/login",
+            json={"email": "new-profile@example.com", "password": "strong-pass-123"},
+        )
+        self.assertEqual(old_login.status_code, 401)
+        new_login = self.client.post(
+            "/auth/login",
+            json={"email": "new-profile@example.com", "password": "new-strong-pass"},
+        )
+        self.assertEqual(new_login.status_code, 200)
 
 
 if __name__ == "__main__":

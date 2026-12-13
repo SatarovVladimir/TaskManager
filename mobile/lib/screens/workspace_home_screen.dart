@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../models/workspace_models.dart';
@@ -21,8 +23,24 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
   WorkGroup? _selectedGroup;
   List<WorkGroup> _groups = [];
   List<GroupInvitation> _invitations = [];
+  List<NotificationItem> _notifications = [];
+  int _unreadNotifications = 0;
   bool _loading = false;
   String? _error;
+  Timer? _notificationTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _notificationTimer = Timer.periodic(
+        const Duration(seconds: 15), (_) => _refreshNotificationFeed());
+  }
+
+  @override
+  void dispose() {
+    _notificationTimer?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -60,10 +78,13 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
     try {
       final groups = await _api.groups();
       final invitations = await _api.invitations();
+      final notificationFeed = await _api.notifications();
       if (!mounted) return;
       setState(() {
         _groups = groups;
         _invitations = invitations;
+        _notifications = notificationFeed.items;
+        _unreadNotifications = notificationFeed.unreadCount;
         if (_selectedGroup != null) {
           _selectedGroup = groups.cast<WorkGroup?>().firstWhere(
                 (group) => group?.id == _selectedGroup!.id,
@@ -87,6 +108,20 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
           _loading = false;
         });
       }
+    }
+  }
+
+  Future<void> _refreshNotificationFeed() async {
+    if (_user == null) return;
+    try {
+      final feed = await _api.notifications();
+      if (!mounted) return;
+      setState(() {
+        _notifications = feed.items;
+        _unreadNotifications = feed.unreadCount;
+      });
+    } on ApiException {
+      // The next polling cycle will retry without interrupting the current screen.
     }
   }
 
@@ -143,7 +178,7 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
             : _error != null
                 ? _ErrorState(message: _error!, onRetry: _reload)
                 : group != null
-                    ? _GroupDetailScreen(
+                    ? GroupDetailScreen(
                         key: ValueKey(group.id),
                         api: _api,
                         group: group,
@@ -160,11 +195,15 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
                         _WorkspaceSection.inbox => _InboxScreen(
                             user: user,
                             invitations: _invitations,
+                            notifications: _notifications,
                             api: _api,
                             onChanged: _reload,
                           ),
                         _WorkspaceSection.profile => _ProfileScreen(
                             user: user,
+                            api: _api,
+                            onUserUpdated: (updated) =>
+                                setState(() => _user = updated),
                             onSignOut: _signOut,
                           ),
                       },
@@ -172,10 +211,12 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
     ]);
   }
 
-  int _incomingCount(AppUser user) => _invitations
-      .where((invite) =>
-          invite.isIncomingFor(user.userId) && invite.status == 'pending')
-      .length;
+  int _incomingCount(AppUser user) =>
+      _unreadNotifications +
+      _invitations
+          .where((invite) =>
+              invite.isIncomingFor(user.userId) && invite.status == 'pending')
+          .length;
 
   Widget _bottomNavigation() => NavigationBar(
         selectedIndex: _section.index,
@@ -276,6 +317,8 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
       _user = null;
       _groups = [];
       _invitations = [];
+      _notifications = [];
+      _unreadNotifications = 0;
       _selectedGroup = null;
       _section = _WorkspaceSection.groups;
     });
@@ -286,8 +329,8 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
     ..showSnackBar(SnackBar(content: Text(text)));
 }
 
-class _GroupDetailScreen extends StatefulWidget {
-  const _GroupDetailScreen({
+class GroupDetailScreen extends StatefulWidget {
+  const GroupDetailScreen({
     super.key,
     required this.api,
     required this.group,
@@ -301,10 +344,10 @@ class _GroupDetailScreen extends StatefulWidget {
   final Future<void> Function() onChanged;
 
   @override
-  State<_GroupDetailScreen> createState() => _GroupDetailScreenState();
+  State<GroupDetailScreen> createState() => _GroupDetailScreenState();
 }
 
-class _GroupDetailScreenState extends State<_GroupDetailScreen> {
+class _GroupDetailScreenState extends State<GroupDetailScreen> {
   List<GroupMember> _members = [];
   List<GroupRole> _roles = [];
   List<ProjectSummary> _projects = [];
@@ -327,9 +370,14 @@ class _GroupDetailScreenState extends State<_GroupDetailScreen> {
       _error = null;
     });
     try {
-      final members = await widget.api.groupMembers(widget.group.id);
-      final roles = await widget.api.roles(widget.group.id);
-      final projects = await widget.api.projects(widget.group.id);
+      final result = await Future.wait([
+        widget.api.groupMembers(widget.group.id),
+        widget.api.roles(widget.group.id),
+        widget.api.projects(widget.group.id),
+      ]);
+      final members = result[0] as List<GroupMember>;
+      final roles = result[1] as List<GroupRole>;
+      final projects = result[2] as List<ProjectSummary>;
       if (!mounted) return;
       setState(() {
         _members = members;
@@ -366,7 +414,9 @@ class _GroupDetailScreenState extends State<_GroupDetailScreen> {
     final myMembership = _myMembership;
     if (project != null && myMembership != null) {
       return DefaultTabController(
+        key: ValueKey('project-tabs-${project.id}'),
         length: 2,
+        animationDuration: Duration.zero,
         child: ProjectScreen(
           api: widget.api,
           project: project,
@@ -382,7 +432,9 @@ class _GroupDetailScreenState extends State<_GroupDetailScreen> {
   }
 
   Widget _groupTabs() => DefaultTabController(
+        key: ValueKey('group-tabs-${widget.group.id}'),
         length: 3,
+        animationDuration: Duration.zero,
         child: Column(children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
@@ -685,12 +737,14 @@ class _InboxScreen extends StatelessWidget {
   const _InboxScreen({
     required this.user,
     required this.invitations,
+    required this.notifications,
     required this.api,
     required this.onChanged,
   });
 
   final AppUser user;
   final List<GroupInvitation> invitations;
+  final List<NotificationItem> notifications;
   final ApiService api;
   final Future<void> Function() onChanged;
 
@@ -703,12 +757,17 @@ class _InboxScreen extends StatelessWidget {
         pending.where((item) => !item.isIncomingFor(user.userId)).toList();
     return _PageWidth(
       child: DefaultTabController(
-        length: 2,
+        length: 3,
         child: Column(children: [
-          const TabBar(
-              tabs: [Tab(text: 'Входящие'), Tab(text: 'Отправленные')]),
+          const TabBar(isScrollable: true, tabs: [
+            Tab(text: 'Уведомления'),
+            Tab(text: 'Входящие'),
+            Tab(text: 'Отправленные'),
+          ]),
           Expanded(
             child: TabBarView(children: [
+              _NotificationList(
+                  items: notifications, api: api, onChanged: onChanged),
               _InvitationList(
                   items: incoming,
                   incoming: true,
@@ -726,6 +785,95 @@ class _InboxScreen extends StatelessWidget {
     );
   }
 }
+
+class _NotificationList extends StatelessWidget {
+  const _NotificationList({
+    required this.items,
+    required this.api,
+    required this.onChanged,
+  });
+
+  final List<NotificationItem> items;
+  final ApiService api;
+  final Future<void> Function() onChanged;
+
+  @override
+  Widget build(BuildContext context) => items.isEmpty
+      ? const _EmptyState(
+          icon: Icons.notifications_none,
+          title: 'Уведомлений пока нет',
+          message: 'Изменения ролей и проектов появятся здесь.')
+      : ListView.separated(
+          padding: const EdgeInsets.all(20),
+          itemCount: items.length,
+          separatorBuilder: (context, index) => const SizedBox(height: 8),
+          itemBuilder: (context, index) {
+            final item = items[index];
+            return Material(
+              color: item.isRead ? Colors.white : const Color(0xFFEAF2EB),
+              borderRadius: BorderRadius.circular(8),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: item.isRead
+                    ? null
+                    : () async {
+                        try {
+                          await api.markNotificationRead(item.id);
+                          await onChanged();
+                        } on ApiException catch (error) {
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text(error.message)));
+                        }
+                      },
+                child: Container(
+                  padding: const EdgeInsets.all(15),
+                  decoration: BoxDecoration(
+                    border: Border.all(color: const Color(0xFFDCE4DC)),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(children: [
+                    Icon(_notificationIcon(item.type),
+                        color: const Color(0xFF24543F)),
+                    const SizedBox(width: 13),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(item.title,
+                              style:
+                                  const TextStyle(fontWeight: FontWeight.w700)),
+                          const SizedBox(height: 4),
+                          Text(item.body,
+                              style: const TextStyle(
+                                  color: Color(0xFF68756E), fontSize: 13)),
+                        ],
+                      ),
+                    ),
+                    if (!item.isRead)
+                      const Padding(
+                        padding: EdgeInsets.only(left: 8),
+                        child: Icon(Icons.circle,
+                            size: 9, color: Color(0xFFC85B45)),
+                      ),
+                  ]),
+                ),
+              ),
+            );
+          },
+        );
+}
+
+IconData _notificationIcon(String type) => switch (type) {
+      'role_changed' => Icons.badge_outlined,
+      'project_added' => Icons.folder_open_outlined,
+      'task_assigned' => Icons.assignment_ind_outlined,
+      'task_review_requested' => Icons.rate_review_outlined,
+      'task_review_approved' => Icons.task_alt,
+      'task_review_returned' => Icons.assignment_return_outlined,
+      'task_message' => Icons.chat_bubble_outline,
+      _ => Icons.notifications_outlined,
+    };
 
 class _InvitationList extends StatelessWidget {
   const _InvitationList({
@@ -807,8 +955,15 @@ class _InvitationList extends StatelessWidget {
 }
 
 class _ProfileScreen extends StatelessWidget {
-  const _ProfileScreen({required this.user, required this.onSignOut});
+  const _ProfileScreen({
+    required this.user,
+    required this.api,
+    required this.onUserUpdated,
+    required this.onSignOut,
+  });
   final AppUser user;
+  final ApiService api;
+  final ValueChanged<AppUser> onUserUpdated;
   final VoidCallback onSignOut;
 
   @override
@@ -842,12 +997,197 @@ class _ProfileScreen extends StatelessWidget {
           const SizedBox(height: 14),
           _InfoRow(label: 'ID пользователя', value: user.userId),
           const SizedBox(height: 20),
+          FilledButton.tonalIcon(
+            key: const Key('edit-profile'),
+            onPressed: () => _editProfile(context),
+            icon: const Icon(Icons.edit_outlined),
+            label: const Text('Изменить имя и почту'),
+          ),
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            key: const Key('change-password'),
+            onPressed: () => _changePassword(context),
+            icon: const Icon(Icons.lock_reset),
+            label: const Text('Сменить пароль'),
+          ),
+          const SizedBox(height: 14),
           OutlinedButton.icon(
               onPressed: onSignOut,
               icon: const Icon(Icons.logout),
               label: const Text('Выйти из аккаунта')),
         ]),
       );
+
+  Future<void> _editProfile(BuildContext context) async {
+    final result = await showDialog<_ProfileEditResult>(
+      context: context,
+      builder: (context) => _ProfileEditorDialog(user: user),
+    );
+    if (result == null) return;
+    try {
+      onUserUpdated(
+          await api.updateProfile(name: result.name, email: result.email));
+    } on ApiException catch (error) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(error.message)));
+    }
+  }
+
+  Future<void> _changePassword(BuildContext context) async {
+    final values = await showDialog<_PasswordChangeResult>(
+      context: context,
+      builder: (context) => const _PasswordEditorDialog(),
+    );
+    if (values == null) return;
+    try {
+      await api.changePassword(
+          oldPassword: values.oldPassword, newPassword: values.newPassword);
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Пароль успешно изменён')));
+    } on ApiException catch (error) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(error.message)));
+    }
+  }
+}
+
+class _ProfileEditorDialog extends StatefulWidget {
+  const _ProfileEditorDialog({required this.user});
+  final AppUser user;
+
+  @override
+  State<_ProfileEditorDialog> createState() => _ProfileEditorDialogState();
+}
+
+class _ProfileEditorDialogState extends State<_ProfileEditorDialog> {
+  final _formKey = GlobalKey<FormState>();
+  late final _name = TextEditingController(text: widget.user.name);
+  late final _email = TextEditingController(text: widget.user.email);
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _email.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: const Text('Профиль'),
+        content: Form(
+          key: _formKey,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextFormField(
+              key: const Key('profile-edit-name'),
+              controller: _name,
+              decoration: const InputDecoration(labelText: 'Имя / ник'),
+              validator: (value) => (value?.trim().length ?? 0) >= 2
+                  ? null
+                  : 'Введите минимум 2 символа',
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              key: const Key('profile-edit-email'),
+              controller: _email,
+              keyboardType: TextInputType.emailAddress,
+              decoration: const InputDecoration(labelText: 'Почта'),
+              validator: (value) {
+                final email = value?.trim() ?? '';
+                return email.contains('@') && email.contains('.')
+                    ? null
+                    : 'Введите корректную почту';
+              },
+            ),
+          ]),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Отмена')),
+          FilledButton(onPressed: _save, child: const Text('Сохранить')),
+        ],
+      );
+
+  void _save() {
+    if (!_formKey.currentState!.validate()) return;
+    Navigator.pop(
+        context, _ProfileEditResult(_name.text.trim(), _email.text.trim()));
+  }
+}
+
+class _ProfileEditResult {
+  const _ProfileEditResult(this.name, this.email);
+  final String name;
+  final String email;
+}
+
+class _PasswordEditorDialog extends StatefulWidget {
+  const _PasswordEditorDialog();
+
+  @override
+  State<_PasswordEditorDialog> createState() => _PasswordEditorDialogState();
+}
+
+class _PasswordEditorDialogState extends State<_PasswordEditorDialog> {
+  final _formKey = GlobalKey<FormState>();
+  final _oldPassword = TextEditingController();
+  final _newPassword = TextEditingController();
+
+  @override
+  void dispose() {
+    _oldPassword.dispose();
+    _newPassword.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: const Text('Сменить пароль'),
+        content: Form(
+          key: _formKey,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextFormField(
+              key: const Key('old-password'),
+              controller: _oldPassword,
+              obscureText: true,
+              decoration: const InputDecoration(labelText: 'Старый пароль'),
+              validator: (value) => value == null || value.isEmpty
+                  ? 'Введите старый пароль'
+                  : null,
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              key: const Key('new-password'),
+              controller: _newPassword,
+              obscureText: true,
+              decoration: const InputDecoration(labelText: 'Новый пароль'),
+              validator: (value) =>
+                  (value?.length ?? 0) >= 8 ? null : 'Минимум 8 символов',
+            ),
+          ]),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Отмена')),
+          FilledButton(onPressed: _save, child: const Text('Сохранить')),
+        ],
+      );
+
+  void _save() {
+    if (!_formKey.currentState!.validate()) return;
+    Navigator.pop(
+        context, _PasswordChangeResult(_oldPassword.text, _newPassword.text));
+  }
+}
+
+class _PasswordChangeResult {
+  const _PasswordChangeResult(this.oldPassword, this.newPassword);
+  final String oldPassword;
+  final String newPassword;
 }
 
 class _RoleTile extends StatelessWidget {
