@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.dependencies import get_current_user, require_group_admin, require_group_member, require_task_permission
+from app.dependencies import get_current_user, require_group_admin, require_group_member
 from app.models import GroupMember, Invitation, Project, ProjectMember, Role, User, WorkGroup, GroupMessage
 from app.notifications import add_notification
 from app.schemas import GroupCreate, GroupMessageCreate, InviteCreate, RoleAssign, RoleCreate, RoleUpdate
@@ -57,7 +57,13 @@ def create_group(
     db.add(GroupMember(group_id=group.id, user_id=user.id, is_admin=True))
     db.commit()
     db.refresh(group)
-    return {"id": group.id, "name": group.name, "is_admin": True, "member_count": 1}
+    return {
+        "id": group.id,
+        "name": group.name,
+        "is_admin": True,
+        "can_invite": True,
+        "member_count": 1,
+    }
 
 
 @router.get("/groups")
@@ -66,10 +72,12 @@ def list_groups(db: Session = Depends(get_db), user: User = Depends(get_current_
     result = []
     for membership in memberships:
         group = db.get(WorkGroup, membership.group_id)
+        role = db.get(Role, membership.role_id) if membership.role_id is not None else None
         result.append({
             "id": group.id,
             "name": group.name,
             "is_admin": membership.is_admin,
+            "can_invite": membership.is_admin or bool(role and "group.invite" in role.permissions),
             "member_count": db.query(GroupMember).filter_by(group_id=group.id).count(),
         })
     return result

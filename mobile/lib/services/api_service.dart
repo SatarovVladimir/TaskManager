@@ -243,6 +243,10 @@ class ApiService {
     await _request('POST', '/notifications/$notificationId/read');
   }
 
+  Future<void> deleteNotification(int notificationId) async {
+    await _request('DELETE', '/notifications/$notificationId');
+  }
+
   Future<void> markAllNotificationsRead() async {
     await _request('POST', '/notifications/read-all');
   }

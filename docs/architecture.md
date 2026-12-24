@@ -77,7 +77,7 @@ sequenceDiagram
 | --- | --- |
 | Навигация и список групп | `mobile/lib/screens/workspace_home_screen.dart` |
 | Регистрация и вход | `mobile/lib/screens/auth_screen.dart`, `backend/app/routes/auth.py`, `backend/app/security.py` |
-| Участники, приглашения и роли | `mobile/lib/screens/workspace_home_screen.dart`, `backend/app/routes/groups.py` |
+| Участники, приглашения и роли | `mobile/lib/screens/workspace_home_screen.dart`, `mobile/lib/screens/member_profile_screen.dart`, `backend/app/routes/groups.py` |
 | Проекты и состав проекта | `mobile/lib/screens/workspace_home_screen.dart`, `mobile/lib/screens/project_screen.dart`, `backend/app/routes/projects.py` |
 | Карточки задач и операции | `mobile/lib/screens/project_screen.dart`, `backend/app/routes/tasks.py` |
 | Чат задачи | `mobile/lib/screens/task_chat_sheet.dart`, `backend/app/routes/tasks.py`, `backend/app/models.py` |
@@ -89,12 +89,14 @@ sequenceDiagram
 ## Правила доступа
 
 - Создатель группы получает `is_admin=true`; администратор имеет полный доступ независимо от пользовательской роли.
-- Роли группы получают только фиксированные разрешения: `task.create`, `task.edit`, `task.delete`.
+- Роли группы получают только фиксированные разрешения: `task.create`, `task.edit`, `task.delete`, `group.invite`. Приглашать участников могут администраторы и участники с разрешением `group.invite`.
+- ID для приглашения имеет формат `USR-XXXXXXXX` (восемь шестнадцатеричных символов); телефон профиля хранится в формате `+7 (000)-000-00-00`.
 - Участник проекта видит задачи проекта; добавить или убрать участника проекта может администратор группы.
 - Backend повторно проверяет каждое право. Скрытие кнопок во Flutter служит только подсказкой интерфейсу и не является защитой.
 - Удалить участника из группы может только администратор. Участники проектов после удаления из группы очищаются.
 - Задачи доступны только автору и назначенному исполнителю; чат задачи доступен тем же двум участникам.
 - Исполнитель отправляет задачу на проверку; только автор может закрыть её или вернуть в работу.
 - Уведомления обновляются polling-запросом, пока приложение открыто. Push-уведомления APNs/FCM ещё не настроены.
+- Уведомление можно удалить только после прочтения; сервер проверяет владельца записи.
 
 SQLite и локальная schema-upgrade предназначены для начальной разработки. Перед развёртыванием потребуются Alembic-миграции, HTTPS, production-секрет и ограниченный список CORS origins.

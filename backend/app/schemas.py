@@ -27,7 +27,10 @@ class UserProfileUpdate(BaseModel):
 	name: str = Field(min_length=2, max_length=120)
 	email: EmailStr
 	work_emails: list[EmailStr] = Field(default_factory=list, max_length=10)
-	phone: str | None = Field(default=None, max_length=50)
+	phone: str | None = Field(
+		default=None,
+		pattern=r"^\+7 \(\d{3}\)-\d{3}-\d{2}-\d{2}$",
+	)
 	position: str | None = Field(default=None, max_length=120)
 	department: str | None = Field(default=None, max_length=120)
 
@@ -61,17 +64,17 @@ class GroupCreate(BaseModel):
 
 
 class InviteCreate(BaseModel):
-	user_id: str = Field(min_length=5, max_length=20)
+	user_id: str = Field(pattern=r"^USR-[A-F0-9]{8}$")
 
 
 class RoleCreate(BaseModel):
 	name: str = Field(min_length=2, max_length=80)
-	permissions: list[PermissionKey] = Field(max_length=3)
+	permissions: list[PermissionKey] = Field(max_length=4)
 
 
 class RoleUpdate(BaseModel):
 	name: str | None = Field(default=None, min_length=2, max_length=80)
-	permissions: list[PermissionKey] | None = Field(default=None, max_length=3)
+	permissions: list[PermissionKey] | None = Field(default=None, max_length=4)
 
 
 class RoleAssign(BaseModel):

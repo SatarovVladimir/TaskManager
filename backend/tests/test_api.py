@@ -9,8 +9,9 @@ os.environ["SECRET_KEY"] = "test-secret-key-long-enough-for-hs256"
 
 from fastapi.testclient import TestClient
 
-from app.database import Base, engine
+from app.database import Base, SessionLocal, engine
 from app.main import app
+from app.models import Notification
 
 
 class WorkspaceApiTests(unittest.TestCase):
@@ -328,10 +329,39 @@ class WorkspaceApiTests(unittest.TestCase):
         )
         self.assertEqual(new_login.status_code, 200)
 
+    def test_only_read_notifications_can_be_deleted_by_owner(self):
+        account, headers = self._register("notify@example.com", "Reader")
+        db = SessionLocal()
+        unread = Notification(
+            user_id=account["user"]["id"],
+            type="task_assigned",
+            title="New task",
+            body="A task was assigned",
+        )
+        read = Notification(
+            user_id=account["user"]["id"],
+            type="role_changed",
+            title="Role updated",
+            body="Your role changed",
+            is_read=True,
+        )
+        db.add_all([unread, read])
+        db.commit()
+        unread_id, read_id = unread.id, read.id
+        db.close()
+
+        denied = self.client.delete(f"/notifications/{unread_id}", headers=headers)
+        self.assertEqual(denied.status_code, 409)
+        deleted = self.client.delete(f"/notifications/{read_id}", headers=headers)
+        self.assertEqual(deleted.status_code, 204)
+        remaining = self.client.get("/notifications", headers=headers).json()
+        self.assertEqual([item["id"] for item in remaining["items"]], [unread_id])
+
     def test_profile_invite_permission_and_group_mentions(self):
         admin, admin_headers = self._register("owner.profile@example.com", "Owner", "People")
         worker, worker_headers = self._register("worker.profile@example.com", "Worker")
         mentioned, mentioned_headers = self._register("mentioned.profile@example.com", "Mentioned")
+        invitee, _invitee_headers = self._register("invitee.profile@example.com", "Invitee")
         group_id = self.client.get("/groups", headers=admin_headers).json()[0]["id"]
 
         profile = self.client.patch(
@@ -341,7 +371,7 @@ class WorkspaceApiTests(unittest.TestCase):
                 "name": "Alex Worker",
                 "email": "alex.profile@example.com",
                 "work_emails": ["alex@company.example", "alex.team@company.example"],
-                "phone": "+7 999 123-45-67",
+                "phone": "+7 (999)-123-45-67",
                 "position": "Designer",
                 "department": "Product",
             },
@@ -351,8 +381,19 @@ class WorkspaceApiTests(unittest.TestCase):
             f"/auth/users/{worker['user']['public_id']}", headers=admin_headers
         )
         self.assertEqual(public_profile.status_code, 200, public_profile.text)
-        self.assertEqual(public_profile.json()["phone"], "+7 999 123-45-67")
+        self.assertEqual(public_profile.json()["phone"], "+7 (999)-123-45-67")
         self.assertEqual(public_profile.json()["department"], "Product")
+
+        invalid_phone = self.client.patch(
+            "/auth/me",
+            headers=worker_headers,
+            json={
+                "name": "Alex Worker",
+                "email": "alex.profile@example.com",
+                "phone": "9890845903809354",
+            },
+        )
+        self.assertEqual(invalid_phone.status_code, 422)
 
         role = self.client.post(
             f"/groups/{group_id}/roles",
@@ -372,19 +413,36 @@ class WorkspaceApiTests(unittest.TestCase):
             )
             self.assertEqual(accepted.status_code, 200, accepted.text)
 
+        worker_groups = self.client.get("/groups", headers=worker_headers).json()
+        self.assertFalse(worker_groups[0]["can_invite"])
+        denied_invite = self.client.post(
+            f"/groups/{group_id}/invitations",
+            headers=worker_headers,
+            json={"user_id": admin["user"]["public_id"]},
+        )
+        self.assertEqual(denied_invite.status_code, 403)
+
         assigned = self.client.put(
             f"/groups/{group_id}/members/{worker['user']['public_id']}/role",
             headers=admin_headers,
             json={"role_id": role.json()["id"]},
         )
         self.assertEqual(assigned.status_code, 200, assigned.text)
+        worker_groups = self.client.get("/groups", headers=worker_headers).json()
+        self.assertTrue(worker_groups[0]["can_invite"])
+        allowed_invite = self.client.post(
+            f"/groups/{group_id}/invitations",
+            headers=worker_headers,
+            json={"user_id": invitee["user"]["public_id"]},
+        )
+        self.assertEqual(allowed_invite.status_code, 201, allowed_invite.text)
 
         invited = self.client.post(
             f"/groups/{group_id}/invitations",
             headers=worker_headers,
             json={"user_id": "USR-NO-SUCH"},
         )
-        self.assertEqual(invited.status_code, 404)
+        self.assertEqual(invited.status_code, 422)
 
         message = self.client.post(
             f"/groups/{group_id}/chat/messages",

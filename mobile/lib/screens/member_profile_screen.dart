@@ -146,12 +146,13 @@ class _MemberProfileScreenState extends State<MemberProfileScreen> {
             if (profile.department != null && profile.department!.isNotEmpty)
               _InfoRow(label: 'Отдел', value: profile.department!),
             const SizedBox(height: 20),
-            FilledButton.icon(
-              key: const Key('invite-from-profile'),
-              onPressed: _inviteToGroup,
-              icon: const Icon(Icons.person_add_alt_1),
-              label: const Text('Пригласить в рабочую группу'),
-            ),
+            if (_groups.any((group) => group.canInvite))
+              FilledButton.icon(
+                key: const Key('invite-from-profile'),
+                onPressed: _inviteToGroup,
+                icon: const Icon(Icons.person_add_alt_1),
+                label: const Text('Пригласить в рабочую группу'),
+              ),
           ],
         ),
       ),
@@ -159,8 +160,9 @@ class _MemberProfileScreenState extends State<MemberProfileScreen> {
   }
 
   Future<void> _inviteToGroup() async {
-    if (_groups.isEmpty) {
-      _message('У вас пока нет рабочих групп');
+    final inviteableGroups = _groups.where((group) => group.canInvite).toList();
+    if (inviteableGroups.isEmpty) {
+      _message('Нет рабочих групп, где вам разрешено приглашать участников');
       return;
     }
 
@@ -169,7 +171,7 @@ class _MemberProfileScreenState extends State<MemberProfileScreen> {
       builder: (context) => SimpleDialog(
         title: const Text('Выберите рабочую группу'),
         children: [
-          for (final group in _groups)
+          for (final group in inviteableGroups)
             SimpleDialogOption(
               onPressed: () => Navigator.pop(context, group),
               child: Text(group.name),

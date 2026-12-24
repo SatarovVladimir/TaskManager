@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../models/workspace_models.dart';
 import '../services/api_service.dart';
@@ -8,6 +9,7 @@ import 'auth_screen.dart';
 import 'group_chat_screen.dart';
 import 'member_profile_screen.dart';
 import 'project_screen.dart';
+import '../widgets/russian_phone_formatter.dart';
 
 enum _WorkspaceSection { groups, inbox, profile }
 
@@ -359,6 +361,9 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
   String? _error;
 
   bool get _isAdmin => _myMembership?.isAdmin ?? widget.group.isAdmin;
+  bool get _canInvite =>
+      _isAdmin ||
+      (_myMembership?.permissions.contains('group.invite') ?? false);
 
   @override
   void initState() {
@@ -445,12 +450,13 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
                   style:
                       const TextStyle(color: Color(0xFF68756E), fontSize: 13)),
               const Spacer(),
-              FilledButton.tonalIcon(
-                key: const Key('invite-group-member'),
-                onPressed: _inviteMember,
-                icon: const Icon(Icons.person_add_alt_1),
-                label: const Text('Пригласить'),
-              ),
+              if (_canInvite)
+                FilledButton.tonalIcon(
+                  key: const Key('invite-group-member'),
+                  onPressed: _inviteMember,
+                  icon: const Icon(Icons.person_add_alt_1),
+                  label: const Text('Пригласить'),
+                ),
             ]),
           ),
           const TabBar(isScrollable: true, tabs: [
@@ -603,10 +609,11 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
       ]);
 
   Future<void> _inviteMember() async {
-    final userId = await _showTextDialog(
-        context, 'Пригласить участника', 'ID пользователя', 'Отправить',
-        hint: 'Например, USR-A13F09D2');
-    if (userId == null || userId.trim().isEmpty) return;
+    final userId = await showDialog<String>(
+      context: context,
+      builder: (context) => const _UserIdDialog(),
+    );
+    if (userId == null) return;
     try {
       await widget.api.inviteToGroup(widget.group.id, userId.trim());
       _showMessage('Приглашение отправлено');
@@ -874,6 +881,13 @@ class _NotificationList extends StatelessWidget {
                         padding: EdgeInsets.only(left: 8),
                         child: Icon(Icons.circle,
                             size: 9, color: Color(0xFFC85B45)),
+                      )
+                    else
+                      IconButton(
+                        key: Key('delete-notification-${item.id}'),
+                        tooltip: 'Удалить уведомление',
+                        onPressed: () => _delete(context, item),
+                        icon: const Icon(Icons.close, size: 19),
                       ),
                   ]),
                 ),
@@ -881,6 +895,17 @@ class _NotificationList extends StatelessWidget {
             );
           },
         );
+
+  Future<void> _delete(BuildContext context, NotificationItem item) async {
+    try {
+      await api.deleteNotification(item.id);
+      await onChanged();
+    } on ApiException catch (error) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(error.message)));
+    }
+  }
 }
 
 IconData _notificationIcon(String type) => switch (type) {
@@ -1160,10 +1185,28 @@ class _ProfileEditorDialogState extends State<_ProfileEditorDialog> {
               ),
             ),
             const SizedBox(height: 12),
-            TextField(
+            TextFormField(
               controller: _phone,
               keyboardType: TextInputType.phone,
-              decoration: const InputDecoration(labelText: 'Телефон'),
+              inputFormatters: [
+                FilteringTextInputFormatter.digitsOnly,
+                const RussianPhoneFormatter(),
+              ],
+              maxLength: 18,
+              validator: (value) {
+                final phone = value?.trim() ?? '';
+                if (phone.isEmpty ||
+                    RegExp(r'^\+7 \(\d{3}\)-\d{3}-\d{2}-\d{2}$')
+                        .hasMatch(phone)) {
+                  return null;
+                }
+                return 'Введите номер в формате +7 (000)-000-00-00';
+              },
+              decoration: const InputDecoration(
+                labelText: 'Телефон',
+                hintText: '+7 (000)-000-00-00',
+                counterText: '',
+              ),
             ),
             const SizedBox(height: 12),
             TextField(
@@ -1527,6 +1570,61 @@ class _ProjectFormResult {
   const _ProjectFormResult(this.name, this.description);
   final String name;
   final String description;
+}
+
+class _UserIdDialog extends StatefulWidget {
+  const _UserIdDialog();
+
+  @override
+  State<_UserIdDialog> createState() => _UserIdDialogState();
+}
+
+class _UserIdDialogState extends State<_UserIdDialog> {
+  final _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: const Text('Пригласить участника'),
+        content: TextField(
+          key: const Key('invite-user-id'),
+          controller: _controller,
+          autofocus: true,
+          textCapitalization: TextCapitalization.characters,
+          inputFormatters: [
+            FilteringTextInputFormatter.allow(RegExp('[A-Fa-f0-9]')),
+            LengthLimitingTextInputFormatter(8),
+          ],
+          decoration: const InputDecoration(
+            labelText: 'ID пользователя',
+            prefixText: 'USR-',
+            hintText: 'A13F09D2',
+            helperText: '8 символов: цифры и латинские A–F',
+          ),
+          onChanged: (_) => setState(() {}),
+          onSubmitted: (_) => _submit(),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Отмена')),
+          FilledButton(
+            key: const Key('send-invite'),
+            onPressed: _controller.text.length == 8 ? _submit : null,
+            child: const Text('Отправить'),
+          ),
+        ],
+      );
+
+  void _submit() {
+    if (_controller.text.length != 8) return;
+    Navigator.pop(context, 'USR-${_controller.text.toUpperCase()}');
+  }
 }
 
 class _TextEntryDialog extends StatefulWidget {

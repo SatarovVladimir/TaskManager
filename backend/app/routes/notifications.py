@@ -42,6 +42,21 @@ def mark_notification_read(
 	db.commit()
 
 
+@router.delete("/notifications/{notification_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_notification(
+	notification_id: int,
+	db: Session = Depends(get_db),
+	user: User = Depends(get_current_user),
+):
+	item = db.query(Notification).filter_by(id=notification_id, user_id=user.id).first()
+	if item is None:
+		raise HTTPException(status_code=404, detail="Notification not found")
+	if not item.is_read:
+		raise HTTPException(status_code=409, detail="Read the notification before deleting it")
+	db.delete(item)
+	db.commit()
+
+
 @router.post("/notifications/read-all", status_code=status.HTTP_204_NO_CONTENT)
 def mark_all_notifications_read(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
 	db.query(Notification).filter_by(user_id=user.id, is_read=False).update({Notification.is_read: True})

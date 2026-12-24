@@ -95,18 +95,21 @@ class WorkGroup {
     required this.name,
     required this.isAdmin,
     required this.memberCount,
+    this.canInvite = false,
   });
 
   final int id;
   final String name;
   final bool isAdmin;
   final int memberCount;
+  final bool canInvite;
 
   factory WorkGroup.fromJson(JsonMap json) => WorkGroup(
         id: json['id'] as int,
         name: json['name'] as String,
         isAdmin: json['is_admin'] as bool,
         memberCount: json['member_count'] as int,
+        canInvite: json['can_invite'] as bool? ?? false,
       );
 }
 
