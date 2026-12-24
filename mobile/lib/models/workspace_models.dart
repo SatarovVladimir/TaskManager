@@ -18,18 +18,30 @@ class AppUser {
     required this.userId,
     required this.name,
     required this.email,
+    this.workEmails = const [],
+    this.phone,
+    this.position,
+    this.department,
   });
 
   final int id;
   final String userId;
   final String name;
   final String email;
+  final List<String> workEmails;
+  final String? phone;
+  final String? position;
+  final String? department;
 
   factory AppUser.fromJson(JsonMap json) => AppUser(
         id: json['id'] as int,
         userId: json['public_id'] as String,
         name: json['name'] as String,
         email: json['email'] as String,
+        workEmails: List<String>.from(json['work_emails'] as List? ?? const []),
+        phone: json['phone'] as String?,
+        position: json['position'] as String?,
+        department: json['department'] as String?,
       );
 }
 
@@ -218,6 +230,33 @@ class ProjectMember {
         userId: json['user_id'] as String,
         name: json['name'] as String,
         email: json['email'] as String,
+      );
+}
+
+class GroupChatMessage {
+  const GroupChatMessage({
+    required this.id,
+    required this.groupId,
+    required this.senderId,
+    required this.senderName,
+    required this.body,
+    required this.createdAt,
+  });
+
+  final int id;
+  final int groupId;
+  final String senderId;
+  final String senderName;
+  final String body;
+  final DateTime createdAt;
+
+  factory GroupChatMessage.fromJson(JsonMap json) => GroupChatMessage(
+        id: json['id'] as int,
+        groupId: json['group_id'] as int,
+        senderId: json['sender_id'] as String,
+        senderName: json['sender_name'] as String,
+        body: json['body'] as String,
+        createdAt: DateTime.parse(json['created_at'] as String),
       );
 }
 

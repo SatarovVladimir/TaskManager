@@ -328,6 +328,82 @@ class WorkspaceApiTests(unittest.TestCase):
         )
         self.assertEqual(new_login.status_code, 200)
 
+    def test_profile_invite_permission_and_group_mentions(self):
+        admin, admin_headers = self._register("owner.profile@example.com", "Owner", "People")
+        worker, worker_headers = self._register("worker.profile@example.com", "Worker")
+        mentioned, mentioned_headers = self._register("mentioned.profile@example.com", "Mentioned")
+        group_id = self.client.get("/groups", headers=admin_headers).json()[0]["id"]
+
+        profile = self.client.patch(
+            "/auth/me",
+            headers=worker_headers,
+            json={
+                "name": "Alex Worker",
+                "email": "alex.profile@example.com",
+                "work_emails": ["alex@company.example", "alex.team@company.example"],
+                "phone": "+7 999 123-45-67",
+                "position": "Designer",
+                "department": "Product",
+            },
+        )
+        self.assertEqual(profile.status_code, 200, profile.text)
+        public_profile = self.client.get(
+            f"/auth/users/{worker['user']['public_id']}", headers=admin_headers
+        )
+        self.assertEqual(public_profile.status_code, 200, public_profile.text)
+        self.assertEqual(public_profile.json()["phone"], "+7 999 123-45-67")
+        self.assertEqual(public_profile.json()["department"], "Product")
+
+        role = self.client.post(
+            f"/groups/{group_id}/roles",
+            headers=admin_headers,
+            json={"name": "Recruiter", "permissions": ["group.invite"]},
+        )
+        self.assertEqual(role.status_code, 201, role.text)
+
+        for person, headers in ((worker, worker_headers), (mentioned, mentioned_headers)):
+            invitation = self.client.post(
+                f"/groups/{group_id}/invitations",
+                headers=admin_headers,
+                json={"user_id": person["user"]["public_id"]},
+            ).json()
+            accepted = self.client.post(
+                f"/invitations/{invitation['id']}/accept", headers=headers
+            )
+            self.assertEqual(accepted.status_code, 200, accepted.text)
+
+        assigned = self.client.put(
+            f"/groups/{group_id}/members/{worker['user']['public_id']}/role",
+            headers=admin_headers,
+            json={"role_id": role.json()["id"]},
+        )
+        self.assertEqual(assigned.status_code, 200, assigned.text)
+
+        invited = self.client.post(
+            f"/groups/{group_id}/invitations",
+            headers=worker_headers,
+            json={"user_id": "USR-NO-SUCH"},
+        )
+        self.assertEqual(invited.status_code, 404)
+
+        message = self.client.post(
+            f"/groups/{group_id}/chat/messages",
+            headers=worker_headers,
+            json={
+                "body": "@Mentioned, please check this",
+                "mentioned_user_ids": [mentioned["user"]["public_id"]],
+            },
+        )
+        self.assertEqual(message.status_code, 201, message.text)
+        history = self.client.get(
+            f"/groups/{group_id}/chat/messages", headers=mentioned_headers
+        )
+        self.assertEqual(history.status_code, 200, history.text)
+        self.assertEqual(len(history.json()), 1)
+
+        feed = self.client.get("/notifications", headers=mentioned_headers).json()
+        self.assertIn("group_mention", {item["type"] for item in feed["items"]})
+
 
 if __name__ == "__main__":
     unittest.main()

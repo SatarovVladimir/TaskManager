@@ -6,7 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 
-PermissionKey = Literal["task.create", "task.edit", "task.delete"]
+PermissionKey = Literal["task.create", "task.edit", "task.delete", "group.invite"]
 TaskStatus = Literal["todo", "in_progress"]
 ReviewDecision = Literal["approve", "return"]
 
@@ -26,6 +26,10 @@ class UserLogin(BaseModel):
 class UserProfileUpdate(BaseModel):
 	name: str = Field(min_length=2, max_length=120)
 	email: EmailStr
+	work_emails: list[EmailStr] = Field(default_factory=list, max_length=10)
+	phone: str | None = Field(default=None, max_length=50)
+	position: str | None = Field(default=None, max_length=120)
+	department: str | None = Field(default=None, max_length=120)
 
 
 class PasswordChange(BaseModel):
@@ -38,6 +42,10 @@ class UserOut(BaseModel):
 	public_id: str
 	name: str
 	email: EmailStr
+	work_emails: list[EmailStr] = Field(default_factory=list)
+	phone: str | None = None
+	position: str | None = None
+	department: str | None = None
 
 	model_config = ConfigDict(from_attributes=True)
 
@@ -100,3 +108,8 @@ class TaskReview(BaseModel):
 
 class TaskMessageCreate(BaseModel):
 	body: str = Field(min_length=1, max_length=2000)
+
+
+class GroupMessageCreate(BaseModel):
+	body: str = Field(min_length=1, max_length=3000)
+	mentioned_user_ids: list[str] = Field(default_factory=list, max_length=100)

@@ -22,7 +22,7 @@ Swagger UI доступен по адресу `http://localhost:8000/docs`. Ло
 
 ```sh
 flutter pub get
-flutter run -d web-server --web-port 8081 --dart-define=API_BASE_URL=http://localhost:8000
+flutter run -d web-server --web-port 8082 --dart-define=API_BASE_URL=http://localhost:8000
 ```
 
 Для iPhone Simulator используй тот же API-адрес:
@@ -31,7 +31,7 @@ flutter run -d web-server --web-port 8081 --dart-define=API_BASE_URL=http://loca
 flutter run -d "iPhone 18 Pro" --dart-define=API_BASE_URL=http://localhost:8000
 ```
 
-Backend должен быть запущен до входа или регистрации. Для браузера FastAPI разрешает локальные origins на портах 8080 и 8081. Перед публикацией задай собственный `SECRET_KEY`, HTTPS и production CORS origins.
+Backend должен быть запущен до входа или регистрации. Для браузера FastAPI разрешает локальные origins на портах 8080, 8081 и 8082. Перед публикацией задай собственный `SECRET_KEY`, HTTPS и production CORS origins.
 
 ## Проверки
 

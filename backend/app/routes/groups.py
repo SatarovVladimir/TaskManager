@@ -4,10 +4,10 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.dependencies import get_current_user, require_group_admin, require_group_member
-from app.models import GroupMember, Invitation, Project, ProjectMember, Role, User, WorkGroup
+from app.dependencies import get_current_user, require_group_admin, require_group_member, require_task_permission
+from app.models import GroupMember, Invitation, Project, ProjectMember, Role, User, WorkGroup, GroupMessage
 from app.notifications import add_notification
-from app.schemas import GroupCreate, InviteCreate, RoleAssign, RoleCreate, RoleUpdate
+from app.schemas import GroupCreate, GroupMessageCreate, InviteCreate, RoleAssign, RoleCreate, RoleUpdate
 
 
 router = APIRouter()
@@ -237,7 +237,11 @@ def create_invitation(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    require_group_member(db, group_id, user.id)
+    member = require_group_member(db, group_id, user.id)
+    if not member.is_admin:
+        role = db.get(Role, member.role_id) if member.role_id is not None else None
+        if role is None or "group.invite" not in role.permissions:
+            raise HTTPException(status_code=403, detail="Missing permission: group.invite")
     recipient = db.query(User).filter_by(public_id=payload.user_id.upper()).first()
     if recipient is None:
         raise HTTPException(status_code=404, detail="User ID not found")
@@ -253,6 +257,63 @@ def create_invitation(
     db.commit()
     db.refresh(invite)
     return _invite_out(db, invite)
+
+
+@router.get("/groups/{group_id}/chat/messages")
+def list_group_chat_messages(
+	group_id: int,
+	db: Session = Depends(get_db),
+	user: User = Depends(get_current_user),
+):
+	require_group_member(db, group_id, user.id)
+	messages = db.query(GroupMessage).filter_by(group_id=group_id).order_by(GroupMessage.created_at).all()
+	return [{
+		"id": message.id,
+		"group_id": message.group_id,
+		"sender_id": db.get(User, message.sender_id).public_id,
+		"sender_name": db.get(User, message.sender_id).name,
+		"body": message.body,
+		"created_at": message.created_at,
+	} for message in messages]
+
+
+@router.post("/groups/{group_id}/chat/messages", status_code=status.HTTP_201_CREATED)
+def create_group_chat_message(
+	group_id: int,
+	payload: GroupMessageCreate,
+	db: Session = Depends(get_db),
+	user: User = Depends(get_current_user),
+):
+	require_group_member(db, group_id, user.id)
+	group = db.get(WorkGroup, group_id)
+	message = GroupMessage(group_id=group_id, sender_id=user.id, body=payload.body.strip())
+	db.add(message)
+	db.flush()
+	mentioned_ids = set(payload.mentioned_user_ids)
+	for public_id in mentioned_ids:
+		target = db.query(User).filter_by(public_id=public_id.upper()).first()
+		if target is None or target.id == user.id:
+			continue
+		if db.query(GroupMember).filter_by(group_id=group_id, user_id=target.id).first() is None:
+			continue
+		add_notification(
+			db,
+			target.id,
+			"group_mention",
+			"Вас упомянули в рабочем чате",
+			f"{user.name} упомянул вас в чате группы «{group.name}».",
+			{"group_id": group_id, "message_id": message.id},
+		)
+	db.commit()
+	db.refresh(message)
+	return {
+		"id": message.id,
+		"group_id": message.group_id,
+		"sender_id": user.public_id,
+		"sender_name": user.name,
+		"body": message.body,
+		"created_at": message.created_at,
+	}
 
 
 @router.get("/invitations")

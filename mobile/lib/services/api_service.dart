@@ -114,12 +114,26 @@ class ApiService {
   Future<AppUser> updateProfile({
     required String name,
     required String email,
+    required List<String> workEmails,
+    required String? phone,
+    required String? position,
+    required String? department,
   }) async =>
       AppUser.fromJson(await _request(
         'PATCH',
         '/auth/me',
-        body: {'name': name, 'email': email},
+        body: {
+          'name': name,
+          'email': email,
+          'work_emails': workEmails,
+          'phone': phone,
+          'position': position,
+          'department': department,
+        },
       ));
+
+  Future<AppUser> publicProfile(String publicId) async =>
+      AppUser.fromJson(await _request('GET', '/auth/users/$publicId'));
 
   Future<void> changePassword({
     required String oldPassword,
@@ -198,6 +212,23 @@ class ApiService {
 
   Future<List<GroupInvitation>> invitations() =>
       _list('/invitations', GroupInvitation.fromJson);
+
+  Future<List<GroupChatMessage>> groupChatMessages(int groupId) =>
+      _list('/groups/$groupId/chat/messages', GroupChatMessage.fromJson);
+
+  Future<GroupChatMessage> sendGroupChatMessage(
+    int groupId,
+    String body,
+    List<String> mentionedUserIds,
+  ) async =>
+      GroupChatMessage.fromJson(await _request(
+        'POST',
+        '/groups/$groupId/chat/messages',
+        body: {
+          'body': body,
+          'mentioned_user_ids': mentionedUserIds,
+        },
+      ));
 
   Future<void> respondToInvitation(int invitationId,
       {required bool accept}) async {

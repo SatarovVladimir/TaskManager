@@ -20,6 +20,10 @@ class User(Base):
 	name: Mapped[str] = mapped_column(String(120))
 	email: Mapped[str] = mapped_column(String(254), unique=True, index=True)
 	password_hash: Mapped[str] = mapped_column(String(255))
+	work_emails: Mapped[list[str]] = mapped_column(JSON, default=list)
+	phone: Mapped[str | None] = mapped_column(String(50), nullable=True)
+	position: Mapped[str | None] = mapped_column(String(120), nullable=True)
+	department: Mapped[str | None] = mapped_column(String(120), nullable=True)
 	created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
 
@@ -122,4 +126,14 @@ class Notification(Base):
 	body: Mapped[str] = mapped_column(String(500))
 	payload: Mapped[dict] = mapped_column(JSON, default=dict)
 	is_read: Mapped[bool] = mapped_column(Boolean, default=False)
+	created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class GroupMessage(Base):
+	__tablename__ = "group_messages"
+
+	id: Mapped[int] = mapped_column(Integer, primary_key=True)
+	group_id: Mapped[int] = mapped_column(ForeignKey("work_groups.id", ondelete="CASCADE"), index=True)
+	sender_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+	body: Mapped[str] = mapped_column(Text)
 	created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)

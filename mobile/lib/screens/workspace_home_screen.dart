@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import '../models/workspace_models.dart';
 import '../services/api_service.dart';
 import 'auth_screen.dart';
+import 'group_chat_screen.dart';
+import 'member_profile_screen.dart';
 import 'project_screen.dart';
 
 enum _WorkspaceSection { groups, inbox, profile }
@@ -433,7 +435,7 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
 
   Widget _groupTabs() => DefaultTabController(
         key: ValueKey('group-tabs-${widget.group.id}'),
-        length: 3,
+        length: 4,
         animationDuration: Duration.zero,
         child: Column(children: [
           Padding(
@@ -451,16 +453,23 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
               ),
             ]),
           ),
-          const TabBar(tabs: [
+          const TabBar(isScrollable: true, tabs: [
             Tab(text: 'Участники'),
             Tab(text: 'Проекты'),
             Tab(text: 'Роли'),
+            Tab(text: 'Чат'),
           ]),
           Expanded(
             child: TabBarView(children: [
               _membersTab(),
               _projectsTab(),
               _rolesTab(),
+              GroupChatScreen(
+                api: widget.api,
+                group: widget.group,
+                currentUser: widget.user,
+                members: _members,
+              ),
             ]),
           ),
         ]),
@@ -478,6 +487,16 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
           itemBuilder: (context, index) {
             final member = _members[index];
             return ListTile(
+              key: Key('member-profile-${member.userId}'),
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => MemberProfileScreen(
+                    api: widget.api,
+                    member: member,
+                  ),
+                ),
+              ),
               leading: _Avatar(name: member.name),
               title: Text(member.name,
                   style: const TextStyle(fontWeight: FontWeight.w600)),
@@ -872,6 +891,7 @@ IconData _notificationIcon(String type) => switch (type) {
       'task_review_approved' => Icons.task_alt,
       'task_review_returned' => Icons.assignment_return_outlined,
       'task_message' => Icons.chat_bubble_outline,
+      'group_mention' => Icons.alternate_email,
       _ => Icons.notifications_outlined,
     };
 
@@ -996,12 +1016,20 @@ class _ProfileScreen extends StatelessWidget {
           ),
           const SizedBox(height: 14),
           _InfoRow(label: 'ID пользователя', value: user.userId),
+          if (user.workEmails.isNotEmpty)
+            _InfoRow(label: 'Рабочие почты', value: user.workEmails.join('\n')),
+          if (user.phone != null && user.phone!.isNotEmpty)
+            _InfoRow(label: 'Телефон', value: user.phone!),
+          if (user.position != null && user.position!.isNotEmpty)
+            _InfoRow(label: 'Должность', value: user.position!),
+          if (user.department != null && user.department!.isNotEmpty)
+            _InfoRow(label: 'Отдел', value: user.department!),
           const SizedBox(height: 20),
           FilledButton.tonalIcon(
             key: const Key('edit-profile'),
             onPressed: () => _editProfile(context),
             icon: const Icon(Icons.edit_outlined),
-            label: const Text('Изменить имя и почту'),
+            label: const Text('Изменить профиль'),
           ),
           const SizedBox(height: 10),
           OutlinedButton.icon(
@@ -1025,8 +1053,14 @@ class _ProfileScreen extends StatelessWidget {
     );
     if (result == null) return;
     try {
-      onUserUpdated(
-          await api.updateProfile(name: result.name, email: result.email));
+      onUserUpdated(await api.updateProfile(
+        name: result.name,
+        email: result.email,
+        workEmails: result.workEmails,
+        phone: result.phone,
+        position: result.position,
+        department: result.department,
+      ));
     } on ApiException catch (error) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context)
@@ -1066,11 +1100,23 @@ class _ProfileEditorDialogState extends State<_ProfileEditorDialog> {
   final _formKey = GlobalKey<FormState>();
   late final _name = TextEditingController(text: widget.user.name);
   late final _email = TextEditingController(text: widget.user.email);
+  late final _workEmails = TextEditingController(
+    text: widget.user.workEmails.join('\n'),
+  );
+  late final _phone = TextEditingController(text: widget.user.phone ?? '');
+  late final _position =
+      TextEditingController(text: widget.user.position ?? '');
+  late final _department =
+      TextEditingController(text: widget.user.department ?? '');
 
   @override
   void dispose() {
     _name.dispose();
     _email.dispose();
+    _workEmails.dispose();
+    _phone.dispose();
+    _position.dispose();
+    _department.dispose();
     super.dispose();
   }
 
@@ -1093,13 +1139,41 @@ class _ProfileEditorDialogState extends State<_ProfileEditorDialog> {
               key: const Key('profile-edit-email'),
               controller: _email,
               keyboardType: TextInputType.emailAddress,
-              decoration: const InputDecoration(labelText: 'Почта'),
+              decoration: const InputDecoration(labelText: 'Основная почта'),
               validator: (value) {
                 final email = value?.trim() ?? '';
                 return email.contains('@') && email.contains('.')
                     ? null
                     : 'Введите корректную почту';
               },
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const Key('profile-work-emails'),
+              controller: _workEmails,
+              keyboardType: TextInputType.emailAddress,
+              minLines: 2,
+              maxLines: 4,
+              decoration: const InputDecoration(
+                labelText: 'Рабочие почты',
+                hintText: 'Одна почта на строку',
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _phone,
+              keyboardType: TextInputType.phone,
+              decoration: const InputDecoration(labelText: 'Телефон'),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _position,
+              decoration: const InputDecoration(labelText: 'Должность'),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _department,
+              decoration: const InputDecoration(labelText: 'Отдел'),
             ),
           ]),
         ),
@@ -1113,15 +1187,40 @@ class _ProfileEditorDialogState extends State<_ProfileEditorDialog> {
 
   void _save() {
     if (!_formKey.currentState!.validate()) return;
+    final workEmails = _workEmails.text
+        .split(RegExp(r'[\n,;]+'))
+        .map((email) => email.trim())
+        .where((email) => email.isNotEmpty)
+        .toList();
     Navigator.pop(
-        context, _ProfileEditResult(_name.text.trim(), _email.text.trim()));
+      context,
+      _ProfileEditResult(
+        _name.text.trim(),
+        _email.text.trim(),
+        workEmails,
+        _phone.text.trim().isEmpty ? null : _phone.text.trim(),
+        _position.text.trim().isEmpty ? null : _position.text.trim(),
+        _department.text.trim().isEmpty ? null : _department.text.trim(),
+      ),
+    );
   }
 }
 
 class _ProfileEditResult {
-  const _ProfileEditResult(this.name, this.email);
+  const _ProfileEditResult(
+    this.name,
+    this.email,
+    this.workEmails,
+    this.phone,
+    this.position,
+    this.department,
+  );
   final String name;
   final String email;
+  final List<String> workEmails;
+  final String? phone;
+  final String? position;
+  final String? department;
 }
 
 class _PasswordEditorDialog extends StatefulWidget {
@@ -1306,6 +1405,7 @@ class _RoleEditorDialogState extends State<_RoleEditorDialog> {
     'task.create': 'Создавать и назначать задачи',
     'task.edit': 'Редактировать задачи',
     'task.delete': 'Удалять задачи',
+    'group.invite': 'Приглашать участников в рабочую группу',
   };
 
   @override
@@ -1490,6 +1590,7 @@ String _permissionsLabel(List<String> permissions) {
     'task.create': 'Создание задач',
     'task.edit': 'Редактирование',
     'task.delete': 'Удаление',
+    'group.invite': 'Приглашение участников',
   };
   if (permissions.isEmpty) return 'Без разрешений на задачи';
   return permissions

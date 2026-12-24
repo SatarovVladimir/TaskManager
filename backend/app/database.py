@@ -36,7 +36,20 @@ def init_db() -> None:
 	from app import models  # noqa: F401
 
 	Base.metadata.create_all(bind=engine)
+
 	task_columns = {column["name"] for column in inspect(engine).get_columns("tasks")}
 	if "deadline" not in task_columns:
 		with engine.begin() as connection:
 			connection.execute(text("ALTER TABLE tasks ADD COLUMN deadline DATETIME"))
+
+	user_columns = {column["name"] for column in inspect(engine).get_columns("users")}
+	user_migrations = {
+		"work_emails": "ALTER TABLE users ADD COLUMN work_emails JSON NOT NULL DEFAULT '[]'",
+		"phone": "ALTER TABLE users ADD COLUMN phone VARCHAR(50)",
+		"position": "ALTER TABLE users ADD COLUMN position VARCHAR(120)",
+		"department": "ALTER TABLE users ADD COLUMN department VARCHAR(120)",
+	}
+	with engine.begin() as connection:
+		for column_name, statement in user_migrations.items():
+			if column_name not in user_columns:
+				connection.execute(text(statement))

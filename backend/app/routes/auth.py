@@ -67,9 +67,21 @@ def update_profile(
         raise HTTPException(status_code=409, detail="Email is already registered")
     user.name = payload.name.strip()
     user.email = email
+    user.work_emails = [str(email_value).lower() for email_value in payload.work_emails]
+    user.phone = payload.phone.strip() if payload.phone else None
+    user.position = payload.position.strip() if payload.position else None
+    user.department = payload.department.strip() if payload.department else None
     db.commit()
     db.refresh(user)
     return user
+
+
+@router.get("/users/{public_id}", response_model=UserOut)
+def get_public_profile(public_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+	target = db.query(User).filter_by(public_id=public_id.upper()).first()
+	if target is None:
+		raise HTTPException(status_code=404, detail="User not found")
+	return target
 
 
 @router.post("/me/password", status_code=status.HTTP_204_NO_CONTENT)
